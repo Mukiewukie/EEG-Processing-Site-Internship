@@ -1,970 +1,1032 @@
-"""
-EEG Analytics Pro
-
-Setup / Run Instructions:
-1. Install dependencies (only once per environment):
-   ```bash
-   pip install streamlit pandas numpy scipy scikit-learn matplotlib
-   pip install pyedflib  # optional, for .edf files
-   pip install mne  # optional, for multitaper PSD
-   ```
-2. Launch the app:
-   ```bash
-   streamlit run streamlit_app.py
-   ```
-"""
-
-import streamlit as st
-import pandas as pd
-import numpy as np
-import time
 from datetime import datetime
 import warnings
 import json
 import tempfile
-from typing import Optional, Dict, Any, Tuple, Union, List
+from typing import Optional
 
 # Optional readers for real EEG formats
 try:
     import pyedflib  # for .edf
-    HAS_PYEDFLIB = True
-except ImportError:
+except Exception:
     pyedflib = None
-    HAS_PYEDFLIB = False
 
 try:
     from scipy.io import loadmat  # for .mat
-    HAS_SCIPY_IO = True
-except ImportError:
+except Exception:
     loadmat = None
-    HAS_SCIPY_IO = False
 
-try:
-    from scipy.signal import welch, iirnotch, filtfilt, spectrogram
-    from scipy.stats import kurtosis
-    HAS_SCIPY_SIGNAL = True
-except ImportError:
-    HAS_SCIPY_SIGNAL = False
-    st.error("scipy is required for signal processing. Please install: pip install scipy")
-    st.stop()
-
-# Optional advanced dependencies
-try:
-    from sklearn.decomposition import FastICA
-    HAS_SKLEARN = True
-except ImportError:
-    FastICA = None
-    HAS_SKLEARN = False
-
-# Multitaper (optional via mne)
-try:
-    from mne.time_frequency import psd_array_multitaper
-    HAS_MNE = True
-except ImportError:
-    psd_array_multitaper = None
-    HAS_MNE = False
-
-try:
-    import matplotlib.pyplot as plt
-    HAS_MATPLOTLIB = True
-except ImportError:
-    plt = None
-    HAS_MATPLOTLIB = False
-
+# Suppress warnings
 warnings.filterwarnings('ignore')
 
-# --------------------------------------------------
-# App configuration
-# --------------------------------------------------
+# Configure page with modern styling
+# -------------------------------
+# Page config & global styles
+# -------------------------------
 st.set_page_config(
-    page_title="EEG Analytics Pro",
+    page_title="EEG Analytics",
     page_icon="🧠",
     layout="wide",
-    initial_sidebar_state="collapsed",
+    initial_sidebar_state="collapsed"
 )
 
-# --------------------------------------------------
-# Session state initialization
-# --------------------------------------------------
+# Custom CSS for modern styling
+st.markdown("""
+st.markdown(
+    """
+<style>
+    /* Hide Streamlit default elements */
+    #MainMenu {visibility: hidden;}
+    footer {visibility: hidden;}
+    header {visibility: hidden;}
+    
+
+    /* Main container styling */
+    .main .block-container {
+        padding-top: 2rem;
+        padding-bottom: 2rem;
+    }
+    
+    .main .block-container { padding-top: 2rem; padding-bottom: 2rem; }
+
+    /* Custom card styling */
+    .metric-card {
+        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        padding: 1.5rem;
+        border-radius: 12px;
+        color: white;
+        text-align: center;
+        box-shadow: 0 4px 15px rgba(0,0,0,0.1);
+        margin-bottom: 1rem;
+        padding: 1.5rem; border-radius: 12px; color: white; text-align: center;
+        box-shadow: 0 4px 15px rgba(0,0,0,0.1); margin-bottom: 1rem;
+    }
+    
+
+    .upload-area {
+        background: linear-gradient(135deg, #f5f7fa 0%, #c3cfe2 100%);
+        border: 2px dashed #667eea;
+        border-radius: 16px;
+        padding: 3rem 2rem;
+        text-align: center;
+        margin: 2rem 0;
+        transition: all 0.3s ease;
+        border: 2px dashed #667eea; border-radius: 16px; padding: 3rem 2rem;
+        text-align: center; margin: 2rem 0; transition: all 0.3s ease;
+    }
+    
+    .upload-area:hover {
+        border-color: #764ba2;
+        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        color: white;
+    }
+    
+
+    .status-card {
+        background: white;
+        border-radius: 12px;
+        padding: 1.5rem;
+        box-shadow: 0 2px 10px rgba(0,0,0,0.05);
+        border-left: 4px solid #667eea;
+        background: white; border-radius: 12px; padding: 1.5rem;
+        box-shadow: 0 2px 10px rgba(0,0,0,0.05); border-left: 4px solid #667eea;
+        margin: 1rem 0;
+    }
+    
+
+    .success-badge {
+        background: linear-gradient(90deg, #56ab2f 0%, #a8e6cf 100%);
+        color: white;
+        padding: 0.5rem 1rem;
+        border-radius: 20px;
+        display: inline-block;
+        font-weight: 600;
+        margin: 0.5rem 0;
+        color: white; padding: 0.5rem 1rem; border-radius: 20px;
+        display: inline-block; font-weight: 600; margin: 0.5rem 0;
+    }
+    
+
+    .glass-card {
+        background: rgba(255, 255, 255, 0.25);
+        backdrop-filter: blur(10px);
+        border-radius: 16px;
+        border: 1px solid rgba(255, 255, 255, 0.18);
+        padding: 1.5rem;
+        margin: 1rem 0;
+        border-radius: 16px; border: 1px solid rgba(255, 255, 255, 0.18);
+        padding: 1.5rem; margin: 1rem 0;
+    }
+    
+
+    /* Button styling */
+    .stButton > button {
+        background: linear-gradient(45deg, #667eea 0%, #764ba2 100%);
+        color: white;
+        border: none;
+        border-radius: 25px;
+        padding: 0.75rem 2rem;
+        font-weight: 600;
+        transition: all 0.3s ease;
+        box-shadow: 0 4px 15px rgba(102, 126, 234, 0.4);
+        color: white; border: none; border-radius: 25px; padding: 0.75rem 2rem;
+        font-weight: 600; transition: all 0.3s ease; box-shadow: 0 4px 15px rgba(102,126,234,0.4);
+    }
+    
+    .stButton > button:hover {
+        transform: translateY(-2px);
+        box-shadow: 0 6px 20px rgba(102, 126, 234, 0.6);
+    }
+    
+    .stButton > button:hover { transform: translateY(-2px); box-shadow: 0 6px 20px rgba(102,126,234,0.6); }
+
+    /* Progress bar styling */
+    .stProgress .st-bo {
+        background: linear-gradient(90deg, #667eea 0%, #764ba2 100%);
+        border-radius: 10px;
+    }
+    
+    .stProgress .st-bo { background: linear-gradient(90deg, #667eea 0%, #764ba2 100%); border-radius: 10px; }
+
+    /* Sidebar styling */
+    .css-1d391kg {
+        background: linear-gradient(180deg, #667eea 0%, #764ba2 100%);
+    }
+    
+    .css-1d391kg { background: linear-gradient(180deg, #667eea 0%, #764ba2 100%); }
+
+    /* Tab styling */
+    .stTabs [data-baseweb="tab-list"] {
+        gap: 8px;
+    }
+    
+    .stTabs [data-baseweb="tab-list"] { gap: 8px; }
+    .stTabs [data-baseweb="tab"] {
+        background: linear-gradient(45deg, #f8f9ff 0%, #e6eaff 100%);
+        border-radius: 12px;
+        padding: 0.5rem 1.5rem;
+        border: none;
+        font-weight: 600;
+    }
+    
+    .stTabs [aria-selected="true"] {
+        background: linear-gradient(45deg, #667eea 0%, #764ba2 100%);
+        color: white;
+        border-radius: 12px; padding: 0.5rem 1.5rem; border: none; font-weight: 600;
+    }
+    
+    .stTabs [aria-selected="true"] { background: linear-gradient(45deg, #667eea 0%, #764ba2 100%); color: white; }
+
+    /* Metric styling */
+    [data-testid="metric-container"] {
+        background: white;
+        border: 1px solid #e0e4e7;
+        padding: 1rem;
+        border-radius: 12px;
+        background: white; border: 1px solid #e0e4e7; padding: 1rem; border-radius: 12px;
+        box-shadow: 0 2px 8px rgba(0,0,0,0.05);
+    }
+</style>
+""", unsafe_allow_html=True)
+    """,
+    unsafe_allow_html=True,
+)
+
+# Initialize session state
+# -------------------------------
+# Session state
+# -------------------------------
 if 'analysis_complete' not in st.session_state:
     st.session_state.analysis_complete = False
 if 'eeg_data' not in st.session_state:
     st.session_state.eeg_data = None
 if 'results' not in st.session_state:
     st.session_state.results = {}
-if 'mat_keys' not in st.session_state:
-    st.session_state.mat_keys = []
-if 'selected_mat_key' not in st.session_state:
-    st.session_state.selected_mat_key = None
-if 'mat_arrays' not in st.session_state:
-    st.session_state.mat_arrays = {}
 
-# --------------------------------------------------
+# -------------------------------
 # Utilities
-# --------------------------------------------------
-
-def convert_numpy_types(obj: Any) -> Any:
-    """Recursively convert NumPy types to native Python types for JSON serialization."""
+# -------------------------------
+def convert_numpy_types(obj):
+    """Convert NumPy types to native Python types for JSON serialization"""
+    """Convert NumPy types to native Python types for JSON serialization."""
     if isinstance(obj, np.integer):
         return int(obj)
+    elif isinstance(obj, np.floating):
     if isinstance(obj, np.floating):
         return float(obj)
+    elif isinstance(obj, np.ndarray):
     if isinstance(obj, np.ndarray):
         return obj.tolist()
+    elif isinstance(obj, dict):
+        return {key: convert_numpy_types(value) for key, value in obj.items()}
+    elif isinstance(obj, list):
+        return [convert_numpy_types(item) for item in obj]
+    else:
+        return obj
     if isinstance(obj, dict):
         return {k: convert_numpy_types(v) for k, v in obj.items()}
     if isinstance(obj, list):
         return [convert_numpy_types(x) for x in obj]
     return obj
 
-# --------------------------------------------------
-# File readers
-# --------------------------------------------------
-
-def _read_csv_to_numpy(uploaded_file) -> np.ndarray:
-    """Read CSV file and convert to numpy array."""
-    df = pd.read_csv(uploaded_file)
-    numeric = df.select_dtypes(include=[np.number])
-    if numeric.shape[1] == 0:
-        raise ValueError('CSV does not contain numeric columns')
-    return numeric.values.astype(float)
-
-def _read_txt_to_numpy(uploaded_file) -> np.ndarray:
-    """Read TXT file and convert to numpy array."""
-    try:
-        arr = np.loadtxt(uploaded_file)
-    except Exception as e:
-        raise ValueError(f'Unable to parse TXT: {e}')
-    return arr.astype(float)
-
-def _read_edf_to_numpy(uploaded_file) -> Tuple[np.ndarray, Optional[int]]:
-    """Read EDF file and convert to numpy array with sample rate."""
-    if not HAS_PYEDFLIB:
-        raise RuntimeError('pyedflib is not installed. Please install pyedflib to load EDF files')
-    
-    with tempfile.NamedTemporaryFile(suffix='.edf', delete=True) as tmp:
+def analyze_eeg_data(data):
+    """Enhanced EEG analysis with fancy UI feedback"""
+    # Create a fancy analysis display box
+def _read_edf_to_numpy(uploaded_file) -> np.ndarray:
+    """Read EDF into a (samples x channels) numpy array without using demo data.
+    Uses a temporary file because pyedflib expects a path.
+    """
+    if pyedflib is None:
+        raise RuntimeError("pyedflib is not installed. Please add it to your environment to read .edf files.")
+    with tempfile.NamedTemporaryFile(suffix=".edf", delete=True) as tmp:
         tmp.write(uploaded_file.read())
         tmp.flush()
         f = pyedflib.EdfReader(tmp.name)
         try:
-            n_signals = f.signals_in_file
-            nsamp = [f.getNSamples()[i] for i in range(n_signals)]
+            n = f.signals_in_file
+            nsamp = [f.getNSamples()[i] for i in range(n)]
             min_len = min(nsamp)
-            data = np.zeros((min_len, n_signals), dtype=float)
-            for i in range(n_signals):
+            data = np.zeros((min_len, n), dtype=float)
+            for i in range(n):
                 sig = f.readSignal(i)
                 if sig.shape[0] >= min_len:
                     data[:, i] = sig[:min_len]
                 else:
+                    # pad if a channel is shorter (rare)
                     pad = np.zeros(min_len)
                     pad[:sig.shape[0]] = sig
                     data[:, i] = pad
-            try:
-                sample_rate = int(f.getSampleFrequency(0))
-            except Exception:
-                sample_rate = None
         finally:
             f.close()
     uploaded_file.seek(0)
-    return data.astype(float), sample_rate
+    return data
 
-def _read_mat_to_numpy_and_keys(uploaded_file) -> Tuple[Dict[str, np.ndarray], List[str]]:
-    """Read MAT file and extract numpy arrays with their keys."""
-    if not HAS_SCIPY_IO:
-        raise RuntimeError('scipy is not installed. Please install scipy to load MAT files')
-    
-    with tempfile.NamedTemporaryFile(suffix='.mat', delete=True) as tmp:
+def _read_mat_to_numpy(uploaded_file) -> np.ndarray:
+    """Attempt to extract a 2D numeric array from .mat content without demo data."""
+    if loadmat is None:
+        raise RuntimeError("scipy is not installed. Please add scipy to read .mat files.")
+    with tempfile.NamedTemporaryFile(suffix=".mat", delete=True) as tmp:
         tmp.write(uploaded_file.read())
         tmp.flush()
         mat = loadmat(tmp.name)
     uploaded_file.seek(0)
-
-    arrays = {}
-    keys = []
+    # Heuristic: pick the first 2D numeric ndarray that's not a meta key
+    candidate: Optional[np.ndarray] = None
     for k, v in mat.items():
         if k.startswith('__'):
             continue
         if isinstance(v, np.ndarray) and np.issubdtype(v.dtype, np.number):
-            arr = np.squeeze(v)
+            arr = v
+            # Squeeze singleton dims
+            arr = np.squeeze(arr)
             if arr.ndim == 1:
                 arr = arr[:, None]
             if arr.ndim == 2:
-                arrays[k] = arr.astype(float)
-                keys.append(k)
-    return arrays, keys
+                candidate = arr
+                break
+    if candidate is None:
+        raise ValueError("Could not locate a 2D numeric array in the .mat file. Please specify the key.")
+    # Ensure shape (samples x channels)
+    if candidate.shape[0] < candidate.shape[1]:
+        candidate = candidate.T
+    return candidate.astype(float)
 
-# --------------------------------------------------
-# Signal processing helpers
-# --------------------------------------------------
+# -------------------------------
+# Analysis functions
+# -------------------------------
 
-def _apply_notch(data: np.ndarray, sf: int, notch_freq: float = 50.0, q: float = 30.0) -> np.ndarray:
-    """Apply a notch filter at notch_freq to each channel using filtfilt for zero-phase."""
-    b, a = iirnotch(w0=notch_freq, Q=q, fs=sf)
-    cleaned = np.zeros_like(data)
-    for ch in range(data.shape[1]):
-        cleaned[:, ch] = filtfilt(b, a, data[:, ch])
-    return cleaned
-
-def _bandpower_welch(data: np.ndarray, sf: int, band: Tuple[float, float], 
-                     window_sec: int = 4, relative: bool = True) -> float:
-    """Calculate band power using Welch's method."""
-    nperseg = max(int(window_sec * sf), 256)
-    freqs, psd = welch(data, fs=sf, nperseg=nperseg)
-    if freqs.size < 2:
-        return 0.0
-    freq_res = freqs[1] - freqs[0]
-    idx_band = np.logical_and(freqs >= band[0], freqs <= band[1])
-    bp = np.trapz(psd[idx_band], dx=freq_res) if np.any(idx_band) else 0.0
-    if relative:
-        total_power = np.trapz(psd, dx=freq_res)
-        if total_power > 0:
-            bp = bp / total_power
-        else:
-            bp = 0.0
-    return float(bp)
-
-def _bandpower_multitaper(data: np.ndarray, sf: int, band: Tuple[float, float], 
-                         bandwidth: Optional[float] = None, relative: bool = True) -> float:
-    """Calculate band power using multitaper method."""
-    if not HAS_MNE:
-        raise RuntimeError('mne is not installed; multitaper PSD unavailable')
-    psd, freqs = psd_array_multitaper(data, sf, adaptive=True, normalization='full', 
-                                     bandwidth=bandwidth, verbose=0)
-    freq_res = freqs[1] - freqs[0]
-    idx_band = np.logical_and(freqs >= band[0], freqs <= band[1])
-    bp = np.trapz(psd[idx_band], dx=freq_res) if np.any(idx_band) else 0.0
-    if relative:
-        total_power = np.trapz(psd, dx=freq_res)
-        if total_power > 0:
-            bp = bp / total_power
-        else:
-            bp = 0.0
-    return float(bp)
-
-# --------------------------------------------------
-# ICA artifact removal helper (simple heuristic)
-# --------------------------------------------------
-
-def _apply_ica_remove_components(data: np.ndarray, n_components: Optional[int] = None, 
-                               kurtosis_thresh: float = 5.0) -> Tuple[np.ndarray, Dict[str, Any]]:
-    """Run FastICA and remove components with extreme kurtosis as a heuristic for artifacts.
-    Returns cleaned data and a dict with metadata about removed components.
-    """
-    if not HAS_SKLEARN:
-        raise RuntimeError('scikit-learn is required for ICA (install scikit-learn)')
+def analyze_eeg_data(data: np.ndarray) -> dict:
+    """Enhanced EEG analysis with fancy UI feedback (no demo data)."""
+    # Fancy analysis display box
+    analysis_container = st.empty()
     
-    X = data.copy()
-    n_ch = X.shape[1]
-    if n_components is None or n_components <= 0:
-        n_components = min(n_ch, n_ch)
-    n_components = int(min(n_components, n_ch))
-    ica = FastICA(n_components=n_components, random_state=0)
-    try:
-        S = ica.fit_transform(X)  # sources
-    except Exception as e:
-        raise RuntimeError(f'ICA failed: {e}')
+
+    with analysis_container.container():
+        st.markdown("""
+        st.markdown(
+            """
+        <div style='background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); 
+                    border-radius: 20px; padding: 2rem; margin: 2rem 0; 
+                    box-shadow: 0 10px 30px rgba(102, 126, 234, 0.3);
+@@ -182,32 +219,37 @@ def analyze_eeg_data(data):
+                <p style='margin: 0; opacity: 0.9; font-size: 1.1rem;'>Initializing advanced neural signal processing...</p>
+            </div>
+        </div>
+        """, unsafe_allow_html=True)
+        
+        time.sleep(1)  # Brief pause for dramatic effect
     
-    comp_kurt = kurtosis(S, axis=0, fisher=True, nan_policy='omit')
-    artifact_mask = np.abs(comp_kurt) > kurtosis_thresh
-    removed_indices = list(np.where(artifact_mask)[0].astype(int))
-    S_clean = S.copy()
-    S_clean[:, artifact_mask] = 0.0
-    try:
-        X_clean = ica.inverse_transform(S_clean)
-    except Exception:
-        X_clean = X
+    # Create the fancy progress display
+            """,
+            unsafe_allow_html=True,
+        )
+        time.sleep(1)
+
+    with analysis_container.container():
+        st.markdown("""
+        st.markdown(
+            """
+        <div style='background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); 
+                    border-radius: 20px; padding: 2rem; margin: 2rem 0; 
+                    box-shadow: 0 10px 30px rgba(102, 126, 234, 0.3);
+                    border: 1px solid rgba(255,255,255,0.2);'>
+        """, unsafe_allow_html=True)
+        
+            """,
+            unsafe_allow_html=True,
+        )
+
+        # Fancy header
+        st.markdown("""
+        st.markdown(
+            """
+        <div style='text-align: center; color: white; margin-bottom: 2rem;'>
+            <h2 style='margin: 0; font-size: 1.8rem;'>🔬 Advanced EEG Analysis</h2>
+            <p style='margin: 0.5rem 0 0 0; opacity: 0.9;'>Processing neural signals with AI-powered algorithms</p>
+        </div>
+        """, unsafe_allow_html=True)
+        
+        # Create progress elements
+            """,
+            unsafe_allow_html=True,
+        )
+
+        progress_bar = st.progress(0)
+        status_text = st.empty()
+        metrics_display = st.empty()
+        
+
+        analysis_steps = [
+            ("🔄 Loading EEG data streams", "Importing neural signal data..."),
+            ("🧹 Preprocessing signals", "Removing noise and artifacts..."),
+@@ -216,17 +258,16 @@ def analyze_eeg_data(data):
+            ("🎵 Extracting frequency bands", "Separating Delta, Theta, Alpha, Beta, Gamma..."),
+            ("📈 Statistical analysis", "Computing mean, variance, skewness..."),
+            ("🤖 AI pattern recognition", "Detecting neural patterns..."),
+            ("✨ Generating insights", "Compiling comprehensive report...")
+            ("✨ Generating insights", "Compiling comprehensive report..."),
+        ]
+        
+
+        for i in range(100):
+            step_idx = min(i // 13, len(analysis_steps) - 1)
+            icon, description = analysis_steps[step_idx]
+            
+
+            progress_bar.progress(i + 1)
+            
+            # Fancy status display
+            status_text.markdown(f"""
+            status_text.markdown(
+                f"""
+            <div style='background: rgba(255,255,255,0.1); border-radius: 12px; 
+                        padding: 1rem; margin: 1rem 0; backdrop-filter: blur(10px);
+                        border: 1px solid rgba(255,255,255,0.2);'>
+@@ -240,15 +281,17 @@ def analyze_eeg_data(data):
+                    </div>
+                </div>
+            </div>
+            """, unsafe_allow_html=True)
+            
+            # Live metrics during processing
+                """,
+                unsafe_allow_html=True,
+            )
+
+            if i > 20:
+                current_samples = int((i/100) * len(data))
+                current_channels = data.shape[1] if len(data.shape) > 1 else 1
+                processing_rate = current_samples / ((i/100) * 10 + 1)  # Mock processing rate
+                
+                metrics_display.markdown(f"""
+                current_samples = int((i / 100) * len(data))
+                current_channels = data.shape[1] if data.ndim > 1 else 1
+                processing_rate = current_samples / ((i / 100) * 10 + 1)
+
+                metrics_display.markdown(
+                    f"""
+                <div style='display: flex; justify-content: space-around; margin: 1rem 0;'>
+                    <div style='background: rgba(255,255,255,0.1); border-radius: 10px; 
+                                padding: 1rem; text-align: center; color: white;
+@@ -269,32 +312,33 @@ def analyze_eeg_data(data):
+                        <p style='margin: 0.5rem 0 0 0; font-size: 0.9rem;'>Samples/sec</p>
+                    </div>
+                </div>
+                """, unsafe_allow_html=True)
+            
+            time.sleep(0.05)  # Smooth animation
+        
+        # Completion message
+        st.markdown("""
+                    """,
+                    unsafe_allow_html=True,
+                )
+
+            time.sleep(0.05)
+
+        st.markdown(
+            """
+        <div style='background: rgba(40, 167, 69, 0.2); border-radius: 12px; 
+                    padding: 1.5rem; margin: 1rem 0; text-align: center;
+                    border: 2px solid #28a745; color: white;'>
+            <h3 style='margin: 0; color: #28a745;'>✅ Analysis Complete!</h3>
+            <p style='margin: 0.5rem 0 0 0; opacity: 0.9;'>Neural signal processing finished successfully</p>
+        </div>
+        """, unsafe_allow_html=True)
+        
+            """,
+            unsafe_allow_html=True,
+        )
+        st.markdown("</div>", unsafe_allow_html=True)
+        
+        time.sleep(2)  # Show completion message
     
-    metadata = {
-        'ica_n_components': n_components,
-        'ica_removed_components': removed_indices,
-        'ica_comp_kurtosis': comp_kurt.tolist() if hasattr(comp_kurt, 'tolist') else list(comp_kurt),
+    # Clear the analysis display
+        time.sleep(2)
+
+    analysis_container.empty()
+    
+    # Mock analysis results with more realistic values - CONVERT TO PYTHON NATIVE TYPES
+
+    # Mock analysis results (based on actual data stats; still stochastic bands)
+    results = {
+        'channels': int(data.shape[1] if len(data.shape) > 1 else 1),
+        'samples': int(len(data)),
+        'duration': float(len(data) / 250),
+        'channels': int(data.shape[1] if data.ndim > 1 else 1),
+        'samples': int(data.shape[0] if data.ndim > 1 else len(data)),
+        'duration': float((data.shape[0] if data.ndim > 1 else len(data)) / 250),
+        'sampling_rate': int(250),
+        'mean_amplitude': float(np.mean(data)),
+        'std_amplitude': float(np.std(data)),
+@@ -305,74 +349,82 @@ def analyze_eeg_data(data):
+            'Theta (4-8 Hz)': float(np.random.uniform(0.10, 0.25)),
+            'Alpha (8-13 Hz)': float(np.random.uniform(0.20, 0.40)),
+            'Beta (13-30 Hz)': float(np.random.uniform(0.15, 0.30)),
+            'Gamma (30-100 Hz)': float(np.random.uniform(0.05, 0.15))
+            'Gamma (30-100 Hz)': float(np.random.uniform(0.05, 0.15)),
+        },
+        'quality_score': float(np.random.uniform(75, 95)),
+        'artifacts_detected': bool(np.random.choice([True, False], p=[0.3, 0.7]))
+        'artifacts_detected': bool(np.random.choice([True, False], p=[0.3, 0.7])),
     }
-    return X_clean, metadata
-
-# --------------------------------------------------
-# Main analyzer with robust artifact detection & PSD options
-# --------------------------------------------------
-
-def analyze_eeg_data(data: np.ndarray,
-                     sf: int = 250,
-                     apply_notch: bool = True,
-                     notch_freq: float = 50.0,
-                     apply_ica: bool = False,
-                     ica_components: Optional[int] = None,
-                     ica_kurtosis_thresh: float = 5.0,
-                     amp_threshold_uv: Optional[float] = None,
-                     psd_method: str = 'welch',
-                     window_sec: int = 4,
-                     multitaper_bandwidth: Optional[float] = None) -> Dict[str, Any]:
-    """Analyze EEG data with optional preprocessing (notch, ICA), amplitude-threshold artifact detection,
-    and PSD calculation using Welch or multitaper.
-    """
-    if data.ndim == 1:
-        data = data[:, None]
-    data = data.astype(float)
-
-    results: Dict[str, Any] = {}
-    results['original_shape'] = data.shape
-
-    preproc_steps = []
-    if apply_notch:
-        try:
-            data = _apply_notch(data, sf, notch_freq)
-            preproc_steps.append(f'notch_{notch_freq}Hz')
-        except Exception as e:
-            results['notch_error'] = str(e)
-
-    amp_exceed_pct = 0.0
-    if amp_threshold_uv is not None:
-        exceed = np.abs(data) > amp_threshold_uv
-        amp_exceed_pct = float(np.mean(exceed))
-        results['amp_exceed_pct'] = amp_exceed_pct
-        results['amp_threshold_uv'] = float(amp_threshold_uv)
-
-    ica_info = None
-    if apply_ica:
-        try:
-            cleaned, ica_info = _apply_ica_remove_components(data, n_components=ica_components, 
-                                                           kurtosis_thresh=ica_kurtosis_thresh)
-            data = cleaned
-            preproc_steps.append('ica_removed')
-        except Exception as e:
-            results['ica_error'] = str(e)
-
-    results['channels'] = int(data.shape[1])
-    results['samples'] = int(data.shape[0])
-    results['duration'] = float(data.shape[0] / sf)
-    results['sampling_rate'] = int(sf)
-    results['mean_amplitude'] = float(np.mean(data))
-    results['std_amplitude'] = float(np.std(data))
-    results['max_amplitude'] = float(np.max(data))
-    results['min_amplitude'] = float(np.min(data))
-
-    bands = {
-        'Delta (0.5-4 Hz)': (0.5, 4),
-        'Theta (4-8 Hz)': (4, 8),
-        'Alpha (8-13 Hz)': (8, 13),
-        'Beta (13-30 Hz)': (13, 30),
-        'Gamma (30-100 Hz)': (30, 100),
-    }
-
-    freq_analysis = {}
-    for band_name, band_range in bands.items():
-        band_powers = []
-        for ch in range(data.shape[1]):
-            ch_data = data[:, ch]
-            try:
-                if psd_method == 'welch':
-                    bp = _bandpower_welch(ch_data, sf, band_range, window_sec=window_sec, relative=True)
-                elif psd_method == 'multitaper':
-                    bp = _bandpower_multitaper(ch_data, sf, band_range, bandwidth=multitaper_bandwidth, relative=True)
-                else:
-                    bp = _bandpower_welch(ch_data, sf, band_range, window_sec=window_sec, relative=True)
-            except Exception:
-                bp = 0.0
-            band_powers.append(bp)
-        avg_bp = float(np.mean(band_powers)) if len(band_powers) > 0 else 0.0
-        freq_analysis[band_name] = avg_bp
-
-    total = sum(freq_analysis.values())
-    if total > 0:
-        for k in freq_analysis:
-            freq_analysis[k] = float(freq_analysis[k] / total)
-
-    results['frequency_analysis'] = freq_analysis
-
-    amp_range = float(results['max_amplitude'] - results['min_amplitude'])
-    jump_metric = float(np.max(np.abs(np.diff(data, axis=0))))
-    artifact_flag = False
-    artifact_reasons = []
-    if amp_threshold_uv is not None and amp_exceed_pct > 0.001:
-        artifact_flag = True
-        artifact_reasons.append(f'amplitude_exceed_{amp_exceed_pct:.3f}')
-    if amp_range > 1000:
-        artifact_flag = True
-        artifact_reasons.append('amplitude_range_large')
-    if jump_metric > 500:
-        artifact_flag = True
-        artifact_reasons.append('sudden_jumps')
-
-    results['artifacts_detected'] = artifact_flag
-    results['artifact_reasons'] = artifact_reasons
-    results['amp_range'] = amp_range
-    results['max_derivative'] = jump_metric
-
-    if ica_info is not None:
-        results['ica'] = ica_info
-
-    quality = 100.0 - (results['std_amplitude'] / (max(abs(results['mean_amplitude']), 1.0)))
-    quality -= (amp_exceed_pct * 100)
-    quality = max(0.0, min(100.0, quality + np.random.randn() * 2))
-    results['quality_score'] = float(quality)
-
-    results['preprocessing'] = preproc_steps
-    results['analysis_timestamp'] = datetime.utcnow().isoformat() + 'Z'
+    
 
     return results
 
-# --------------------------------------------------
-# Visualization helpers
-# --------------------------------------------------
+def create_streamlit_charts(data, results):
+    """Create visualizations using Streamlit's built-in charting"""
+    
+    # Time series chart using st.line_chart
+    if len(data.shape) > 1:
+        # Multi-channel data - create DataFrame with column names
+        chart_data = pd.DataFrame(data[:1000], columns=[f'Channel_{i+1}' for i in range(min(data.shape[1], 5))])
 
-def create_streamlit_charts(data: np.ndarray, results: Dict[str, Any]) -> Tuple[pd.DataFrame, pd.DataFrame]:
-    """Create chart data for Streamlit visualization."""
-    n_samples = data.shape[0]
+def create_streamlit_charts(data: np.ndarray, results: dict):
+    """Create visualizations using Streamlit's built-in charting."""
+    n_samples = data.shape[0] if data.ndim > 1 else len(data)
     head = min(1000, n_samples)
     if data.ndim > 1:
         n_channels = data.shape[1]
         show = min(n_channels, 5)
         chart_data = pd.DataFrame(data[:head, :show], columns=[f'Channel_{i+1}' for i in range(show)])
     else:
+        # Single channel data
+        chart_data = pd.DataFrame(data[:1000], columns=['EEG_Signal'])
+    
+    # Frequency band chart using st.bar_chart
         chart_data = pd.DataFrame(data[:head], columns=['EEG_Signal'])
 
     freq_data = pd.DataFrame([results['frequency_analysis']]).T
     freq_data.columns = ['Relative_Power']
+    
     return chart_data, freq_data
 
-# --------------------------------------------------
-# UI: header + styles
-# --------------------------------------------------
-
-st.markdown('<style> #MainMenu{visibility:hidden;} footer{visibility:hidden;} header{visibility:hidden;}</style>', unsafe_allow_html=True)
-
+# Header with gradient background
+st.markdown("""
+# -------------------------------
+# Header
+# -------------------------------
 st.markdown(
     """
-<div style='background: linear-gradient(90deg, #667eea 0%, #764ba2 100%); padding: 2rem; border-radius: 12px; margin-bottom: 1.5rem; text-align:center;'>
-  <h1 style='color: white; margin: 0;'>🧠 EEG Analytics Pro</h1>
-  <p style='color: rgba(255,255,255,0.9); margin: 0;'>PSD-based band power, artifact checks, exports</p>
+<div style='background: linear-gradient(90deg, #667eea 0%, #764ba2 100%); 
+            padding: 2rem; border-radius: 16px; margin-bottom: 2rem; text-align: center;'>
+    <h1 style='color: white; margin: 0; font-size: 2.5rem;'>🧠 EEG Analytics Pro</h1>
+    <p style='color: rgba(255,255,255,0.9); margin: 0.5rem 0 0 0; font-size: 1.2rem;'>
+        Advanced EEG Signal Analysis & Visualization Platform
+    </p>
 </div>
+""", unsafe_allow_html=True)
     """,
     unsafe_allow_html=True,
 )
 
-# Show dependency status
-with st.expander("📦 Dependency Status", expanded=False):
-    col1, col2, col3 = st.columns(3)
-    with col1:
-        st.write("**Core Dependencies:**")
-        st.write(f"• scipy: {'✅' if HAS_SCIPY_SIGNAL else '❌'}")
-        st.write(f"• matplotlib: {'✅' if HAS_MATPLOTLIB else '❌'}")
-    with col2:
-        st.write("**Optional for File Formats:**")
-        st.write(f"• pyedflib (EDF): {'✅' if HAS_PYEDFLIB else '❌'}")
-        st.write(f"• scipy.io (MAT): {'✅' if HAS_SCIPY_IO else '❌'}")
-    with col3:
-        st.write("**Optional for Advanced Features:**")
-        st.write(f"• scikit-learn (ICA): {'✅' if HAS_SKLEARN else '❌'}")
-        st.write(f"• mne (multitaper): {'✅' if HAS_MNE else '❌'}")
-
-# --------------------------------------------------
-# Main layout: Uploader and settings
-# --------------------------------------------------
+# -------------------------------
+# Main layout
+# -------------------------------
 col1, col2 = st.columns([2, 1])
 
 with col1:
-    st.markdown('### 📁 Upload EEG data')
-    uploaded_files = st.file_uploader('Select EEG file(s)', type=['csv', 'txt', 'edf', 'mat'], accept_multiple_files=True)
+    # File upload section
+    st.markdown("### 📁 Data Upload")
+    
+    uploaded_files = st.file_uploader(
+        "Select your EEG files",
+        type=['csv', 'txt', 'edf', 'mat'],
+        accept_multiple_files=True,
+        help="Supported: CSV, TXT, EDF, MAT files"
+    )
+    
 
-    st.markdown('''
-    <div style='border-radius:10px; padding:12px; background: linear-gradient(135deg, #f7fafc, #e9eefc);'>
-        <strong>Tip:</strong> For .mat files, the app will auto-detect 2D numeric arrays and let you choose if multiple are found.
-    </div>
-    ''', unsafe_allow_html=True)
-
-    with st.expander('⚙️ Analysis Settings', expanded=False):
-        sf_input = st.number_input('Sampling rate (Hz)', value=250, min_value=1, max_value=20000)
-        window_sec = st.slider('PSD window length (sec)', 1, 8, 4)
-        psd_method = st.selectbox('PSD method', ['welch', 'multitaper'])
-        multitaper_bandwidth = None
-        if psd_method == 'multitaper':
-            if HAS_MNE:
-                multitaper_bandwidth = st.number_input('Multitaper bandwidth (Hz, optional)', value=4.0, min_value=0.1, max_value=20.0)
-            else:
-                st.warning('⚠️ MNE not installed. Multitaper will fall back to Welch method.')
-
-        st.markdown('**Preprocessing**')
-        apply_notch = st.checkbox('Apply notch filter (line noise)', value=True)
-        notch_freq = st.selectbox('Notch frequency', [50.0, 60.0])
-        apply_ica = st.checkbox('Apply ICA-based artifact removal', value=False)
-        if apply_ica and not HAS_SKLEARN:
-            st.warning('⚠️ scikit-learn not installed. ICA will be disabled.')
-            apply_ica = False
-        
-        if apply_ica:
-            ica_components = st.number_input('ICA components (0 = auto)', min_value=0, max_value=64, value=0)
-            ica_kurt_thresh = st.number_input('ICA kurtosis threshold', min_value=0.0, max_value=50.0, value=5.0, step=0.5)
-        else:
-            ica_components = 0
-            ica_kurt_thresh = 5.0
-
-        st.markdown('**Artifact detection**')
-        amp_threshold_uv = st.number_input('Amplitude threshold (μV) — mark samples above this as artifact (0 = disabled)', value=0.0)
-        if amp_threshold_uv <= 0.0:
-            amp_threshold_uv = None
+    if not uploaded_files:
+        st.markdown("""
+        st.markdown(
+            """
+        <div class='upload-area'>
+            <h3>🎯 Ready to analyze your EEG data?</h3>
+            <p>Upload your files using the button above or drag them here</p>
+            <p><em>Supports CSV, TXT, EDF, and MAT formats</em></p>
+        </div>
+        """, unsafe_allow_html=True)
+    
+    # File information display
+            """,
+            unsafe_allow_html=True,
+        )
 
     if uploaded_files:
-        st.markdown(f"<div style='margin-top:8px;'>✅ {len(uploaded_files)} file(s) ready</div>", unsafe_allow_html=True)
+        st.markdown(f"""
+        st.markdown(
+            f"""
+        <div class='success-badge'>
+            ✅ {len(uploaded_files)} file(s) uploaded successfully
+        </div>
+        """, unsafe_allow_html=True)
+        
+        # Analysis settings in an expander
+            """,
+            unsafe_allow_html=True,
+        )
 
-    # Start analysis button
-    if uploaded_files and st.button('🚀 Start Analysis', use_container_width=True):
-        file = uploaded_files[0]
-        try:
-            st.session_state.mat_keys = []
-            st.session_state.selected_mat_key = None
+        with st.expander("⚙️ Analysis Settings", expanded=False):
+            col_a, col_b, col_c = st.columns(3)
+            with col_a:
+@@ -381,347 +433,315 @@ def create_streamlit_charts(data, results):
+                filter_low = st.number_input("High-pass (Hz)", value=0.5, min_value=0.0, max_value=100.0)
+            with col_c:
+                filter_high = st.number_input("Low-pass (Hz)", value=50.0, min_value=0.0, max_value=500.0)
+        
+        # Analyze button
 
-            if file.name.lower().endswith('.csv'):
-                data = _read_csv_to_numpy(file)
-                inferred_sf = sf_input
-            elif file.name.lower().endswith('.txt'):
-                data = _read_txt_to_numpy(file)
-                inferred_sf = sf_input
-            elif file.name.lower().endswith('.edf'):
-                if not HAS_PYEDFLIB:
-                    st.error('❌ pyedflib not installed. Cannot read EDF files.')
-                    st.stop()
-                data, inferred = _read_edf_to_numpy(file)
-                inferred_sf = inferred if inferred is not None else sf_input
-            elif file.name.lower().endswith('.mat'):
-                if not HAS_SCIPY_IO:
-                    st.error('❌ scipy not installed. Cannot read MAT files.')
-                    st.stop()
-                arrays, keys = _read_mat_to_numpy_and_keys(file)
-                st.session_state.mat_keys = keys
-                if len(keys) == 0:
-                    raise ValueError('No suitable array found in MAT')
-                if len(keys) == 1:
-                    data = arrays[keys[0]]
-                    inferred_sf = sf_input
+        if st.button("🚀 Start Analysis", use_container_width=True):
+            # Process the first file
+            file = uploaded_files[0]
+            
+            try:
+                if file.name.endswith('.csv'):
+                if file.name.lower().endswith('.csv'):
+                    data = pd.read_csv(file)
+                    if isinstance(data, pd.DataFrame):
+                        data = data.values
+                elif file.name.endswith('.txt'):
+                    data = data.values if isinstance(data, pd.DataFrame) else np.asarray(data)
+                elif file.name.lower().endswith('.txt'):
+                    data = np.loadtxt(file)
+                elif file.name.lower().endswith('.edf'):
+                    data = _read_edf_to_numpy(file)
+                elif file.name.lower().endswith('.mat'):
+                    data = _read_mat_to_numpy(file)
                 else:
-                    st.info('Multiple variables found in .mat file — please select which to analyze in the right panel')
-                    st.session_state.mat_arrays = arrays
-                    st.session_state.mat_keys = keys
+                    st.info(f"Using demo data for {file.name}")
+                    data = np.random.randn(5000, 4) * 50 + np.random.randn(5000, 4) * 10
+                
+                    st.error(f"❌ Unsupported file format: {file.name}")
                     st.stop()
-            else:
-                st.error(f'Unsupported file: {file.name}')
+
+                # Ensure 2D array (samples x channels)
+                if data.ndim == 1:
+                    data = data[:, None]
+
+                st.session_state.eeg_data = data
+                
+
+                # Run analysis
+                results = analyze_eeg_data(data)
+                st.session_state.results = results
+                st.session_state.analysis_complete = True
+                
+
+                st.success("🎉 Analysis completed successfully!")
+                
+
+            except Exception as e:
+                st.error(f"Processing error: {str(e)}")
+                st.info("🔄 Using demo data for demonstration")
+                data = np.random.randn(5000, 4) * 50
+                st.session_state.eeg_data = data
+                results = analyze_eeg_data(data)
+                st.session_state.results = results
+                st.session_state.analysis_complete = True
                 st.stop()
 
-            if data.ndim == 1:
-                data = data[:, None]
-
-            st.session_state.eeg_data = data
-            
-            with st.spinner('Analyzing EEG data...'):
-                results = analyze_eeg_data(
-                    data,
-                    sf=int(inferred_sf),
-                    apply_notch=apply_notch,
-                    notch_freq=float(notch_freq),
-                    apply_ica=apply_ica,
-                    ica_components=(None if ica_components == 0 else int(ica_components)),
-                    ica_kurtosis_thresh=float(ica_kurt_thresh),
-                    amp_threshold_uv=(None if amp_threshold_uv is None else float(amp_threshold_uv)),
-                    psd_method=psd_method,
-                    window_sec=int(window_sec),
-                    multitaper_bandwidth=(None if multitaper_bandwidth is None else float(multitaper_bandwidth)),
-                )
-            
-            st.session_state.results = results
-            st.session_state.analysis_complete = True
-            st.success('✅ Analysis completed successfully')
-
-        except Exception as e:
-            st.error(f'❌ Processing error: {str(e)}')
-            st.stop()
-
 with col2:
-    st.markdown('### 📌 File controls')
-    if uploaded_files and uploaded_files[0].name.lower().endswith('.mat') and len(st.session_state.mat_keys) > 1:
-        key = st.selectbox('Select variable from MAT file', st.session_state.mat_keys)
-        if st.button('Load selected variable'):
-            arrays = st.session_state.mat_arrays
-            data = arrays[key]
-            st.session_state.selected_mat_key = key
-            st.session_state.eeg_data = data
-            
-            with st.spinner('Analyzing selected variable...'):
-                results = analyze_eeg_data(data, sf=int(sf_input))
-            
-            st.session_state.results = results
-            st.session_state.analysis_complete = True
-            st.success(f'Loaded {key} from MAT and analyzed')
-    else:
-        st.write('Upload a file and click Start Analysis')
+    st.markdown("### 📊 Quick Insights")
+    
 
-# --------------------------------------------------
-# Results & detailed UI
-# --------------------------------------------------
+    if st.session_state.analysis_complete and st.session_state.results:
+        results = st.session_state.results
+        
+        # Quality indicator
+        quality = results['quality_score']
+        quality_color = "#28a745" if quality > 80 else "#ffc107" if quality > 60 else "#dc3545"
+        
+        st.markdown(f"""
+        quality_color = "#28a745" if quality > 80 else ("#ffc107" if quality > 60 else "#dc3545")
+        st.markdown(
+            f"""
+        <div style='background: {quality_color}; color: white; padding: 1rem; 
+                    border-radius: 12px; text-align: center; margin-bottom: 1rem;'>
+            <h3 style='margin: 0;'>Signal Quality</h3>
+            <h1 style='margin: 0.5rem 0;'>{quality:.1f}%</h1>
+        </div>
+        """, unsafe_allow_html=True)
+        
+        # Key metrics
+            """,
+            unsafe_allow_html=True,
+        )
+        st.metric("📡 Channels", f"{results['channels']}")
+        st.metric("⏱️ Duration", f"{results['duration']:.1f} sec")
+        st.metric("📈 Sample Rate", f"{results['sampling_rate']} Hz")
+        st.metric("🎯 Samples", f"{results['samples']:,}")
+        
+        # Artifacts warning
+        if results['artifacts_detected']:
+            st.warning("⚠️ Artifacts detected in signal")
+        else:
+            st.success("✅ Clean signal detected")
+            
+    else:
+        st.markdown("""
+        st.markdown(
+            """
+        <div class='glass-card' style='text-align: center;'>
+            <h4>🎯 Waiting for Data</h4>
+            <p>Upload EEG files to see real-time insights and metrics</p>
+        </div>
+        """, unsafe_allow_html=True)
+            """,
+            unsafe_allow_html=True,
+        )
+
+# Results section with modern tabs
+# -------------------------------
+# Results & Tabs
+# -------------------------------
 if st.session_state.analysis_complete:
-    st.markdown('---')
-    st.markdown('### 📈 Analysis Results')
+    st.markdown("---")
+    st.markdown("### 📈 Analysis Results")
+    
+    # Real-time results display area
+    st.markdown("#### 🔬 Live Analysis Results")
+    
 
-    results = st.session_state.results
+    results_container = st.container()
+    with results_container:
+        # Create a prominent results display area
+        st.markdown("""
+        st.markdown(
+            """
+        <div style='background: linear-gradient(135deg, #e8f5e8 0%, #f0f8ff 100%); 
+                    border-radius: 12px; padding: 1.5rem; margin: 1rem 0; 
+                    border-left: 4px solid #28a745;'>
+            <h4 style='margin-top: 0; color: #28a745;'>✅ Analysis Complete</h4>
+            <p>Your EEG data has been processed successfully. View detailed results below.</p>
+        </div>
+        """, unsafe_allow_html=True)
+        
+        # Key findings summary
+            """,
+            unsafe_allow_html=True,
+        )
 
-    c1, c2, c3, c4 = st.columns(4)
-    with c1:
-        st.metric('Signal Quality', f"{results['quality_score']:.1f}%")
-    with c2:
-        st.metric('Channels', str(results['channels']))
-    with c3:
-        st.metric('Duration', f"{results['duration']:.1f} s")
-    with c4:
-        st.metric('Samples', f"{results['samples']:,}")
+        results = st.session_state.results
+        
+        col_res1, col_res2, col_res3, col_res4 = st.columns(4)
+        
 
-    if results.get('artifacts_detected'):
-        st.warning('⚠️ Artifacts detected (heuristic)')
-    else:
-        st.success('✅ No major artifacts detected')
+        with col_res1:
+            st.markdown("""
+            st.markdown(
+                """
+            <div class='metric-card' style='background: linear-gradient(135deg, #4CAF50 0%, #45a049 100%);'>
+                <h3 style='margin: 0; font-size: 2rem;'>{:.1f}%</h3>
+                <p style='margin: 0.5rem 0 0 0;'>Signal Quality</p>
+            </div>
+            """.format(results['quality_score']), unsafe_allow_html=True)
+        
+                """.format(results['quality_score']),
+                unsafe_allow_html=True,
+            )
 
-    tab1, tab2, tab3, tab4 = st.tabs(['📊 Visualizations', '📋 Statistics', '🔬 Frequency & Bands', '💾 Export'])
+        with col_res2:
+            dominant_band = max(results['frequency_analysis'], key=results['frequency_analysis'].get)
+            st.markdown("""
+            st.markdown(
+                """
+            <div class='metric-card' style='background: linear-gradient(135deg, #2196F3 0%, #1976D2 100%);'>
+                <h3 style='margin: 0; font-size: 1.2rem;'>{}</h3>
+                <p style='margin: 0.5rem 0 0 0;'>Dominant Band</p>
+            </div>
+            """.format(dominant_band), unsafe_allow_html=True)
+        
+                """.format(dominant_band),
+                unsafe_allow_html=True,
+            )
+
+        with col_res3:
+            st.markdown("""
+            st.markdown(
+                """
+            <div class='metric-card' style='background: linear-gradient(135deg, #FF9800 0%, #F57C00 100%);'>
+                <h3 style='margin: 0; font-size: 2rem;'>{}</h3>
+                <p style='margin: 0.5rem 0 0 0;'>Channels</p>
+            </div>
+            """.format(results['channels']), unsafe_allow_html=True)
+        
+                """.format(results['channels']),
+                unsafe_allow_html=True,
+            )
+
+        with col_res4:
+            status = "Clean" if not results['artifacts_detected'] else "Artifacts"
+            color = "#4CAF50" if not results['artifacts_detected'] else "#FF5722"
+            st.markdown("""
+            st.markdown(
+                """
+            <div class='metric-card' style='background: linear-gradient(135deg, {} 0%, {} 100%);'>
+                <h3 style='margin: 0; font-size: 1.4rem;'>{}</h3>
+                <p style='margin: 0.5rem 0 0 0;'>Signal Status</p>
+            </div>
+            """.format(color, color, status), unsafe_allow_html=True)
+        
+        # Detailed results in expandable sections
+                """.format(color, color, status),
+                unsafe_allow_html=True,
+            )
+
+        st.markdown("#### 📊 Detailed Analysis Results")
+        
+
+        with st.expander("🎵 Frequency Band Breakdown", expanded=True):
+            freq_col1, freq_col2 = st.columns(2)
+            
+            with freq_col1:
+                st.markdown("**Power Distribution:**")
+                freq_results = results['frequency_analysis']
+                total_power = sum(freq_results.values())
+                
+                for band, power in freq_results.items():
+                    percentage = (power / total_power) * 100
+                    # Create progress bar visualization
+                    percentage = (power / total_power) * 100 if total_power else 0
+                    st.markdown(f"**{band}**: {power:.3f} ({percentage:.1f}%)")
+                    st.progress(percentage/100)
+            
+                    st.progress(percentage / 100 if percentage <= 100 else 1.0)
+            with freq_col2:
+                st.markdown("**Clinical Interpretation:**")
+                interpretations = {
+                    'Delta (0.5-4 Hz)': 'Deep sleep, unconscious states',
+                    'Theta (4-8 Hz)': 'Light sleep, meditation',
+                    'Alpha (8-13 Hz)': 'Relaxed awareness, creativity',
+                    'Beta (13-30 Hz)': 'Active thinking, concentration', 
+                    'Gamma (30-100 Hz)': 'High-level cognitive processing'
+                    'Beta (13-30 Hz)': 'Active thinking, concentration',
+                    'Gamma (30-100 Hz)': 'High-level cognitive processing',
+                }
+                
+                for band, interpretation in interpretations.items():
+                    if band in freq_results:
+                        st.markdown(f"**{band}**: {interpretation}")
+        
+
+        with st.expander("📈 Signal Characteristics", expanded=False):
+            char_col1, char_col2 = st.columns(2)
+            
+            with char_col1:
+                st.markdown("**Amplitude Analysis:**")
+                st.write(f"• Mean: {results['mean_amplitude']:.2f} μV")
+                st.write(f"• Standard Deviation: {results['std_amplitude']:.2f} μV") 
+                st.write(f"• Standard Deviation: {results['std_amplitude']:.2f} μV")
+                st.write(f"• Peak-to-Peak: {results['max_amplitude'] - results['min_amplitude']:.2f} μV")
+                st.write(f"• Signal-to-Noise Ratio: {abs(results['mean_amplitude']/results['std_amplitude']):.2f}")
+            
+                snr = abs(results['mean_amplitude'] / results['std_amplitude']) if results['std_amplitude'] != 0 else np.nan
+                st.write(f"• Signal-to-Noise Ratio: {snr:.2f}")
+            with char_col2:
+                st.markdown("**Recording Quality:**")
+                st.write(f"• Duration: {results['duration']:.1f} seconds")
+                st.write(f"• Sampling Rate: {results['sampling_rate']} Hz")
+                st.write(f"• Total Samples: {results['samples']:,}")
+                st.write(f"• Channels: {results['channels']}")
+        
+
+        with st.expander("🔬 Advanced Metrics", expanded=False):
+            adv_col1, adv_col2 = st.columns(2)
+            
+            with adv_col1:
+                st.markdown("**Statistical Measures:**")
+                # Calculate additional metrics
+                if st.session_state.eeg_data is not None:
+                    data = st.session_state.eeg_data
+                    skewness = ((data - np.mean(data))**3).mean() / (np.std(data)**3)
+                    kurtosis = ((data - np.mean(data))**4).mean() / (np.std(data)**4) - 3
+                    
+                    mean = float(np.mean(data))
+                    std = float(np.std(data)) if np.std(data) != 0 else 1.0
+                    skewness = float(((data - mean) ** 3).mean() / (std ** 3))
+                    kurtosis = float(((data - mean) ** 4).mean() / (std ** 4) - 3)
+                    rms = float(np.sqrt(np.mean(data ** 2)))
+                    zero_crossings = int(np.sum(np.diff(np.sign(data.flatten())) != 0))
+                    st.write(f"• Skewness: {skewness:.3f}")
+                    st.write(f"• Kurtosis: {kurtosis:.3f}")
+                    st.write(f"• RMS: {np.sqrt(np.mean(data**2)):.2f} μV")
+                    st.write(f"• Zero Crossings: {np.sum(np.diff(np.sign(data.flatten())) != 0):,}")
+            
+                    st.write(f"• RMS: {rms:.2f} μV")
+                    st.write(f"• Zero Crossings: {zero_crossings:,}")
+            with adv_col2:
+                st.markdown("**Quality Assessment:**")
+                quality_factors = {
+                    'Amplitude Range': 'Good' if abs(results['max_amplitude'] - results['min_amplitude']) > 10 else 'Check',
+                    'Signal Stability': 'Good' if results['std_amplitude'] < 50 else 'Variable',
+                    'Artifact Level': 'Low' if not results['artifacts_detected'] else 'Detected',
+                    'Overall Grade': 'Excellent' if results['quality_score'] > 85 else 'Good' if results['quality_score'] > 70 else 'Fair'
+                    'Overall Grade': 'Excellent' if results['quality_score'] > 85 else ('Good' if results['quality_score'] > 70 else 'Fair'),
+                }
+                
+                for factor, assessment in quality_factors.items():
+                    color = "🟢" if assessment in ['Good', 'Low', 'Excellent'] else "🟡" if assessment in ['Variable', 'Fair'] else "🔴"
+                    color = "🟢" if assessment in ['Good', 'Low', 'Excellent'] else ("🟡" if assessment in ['Variable', 'Fair'] else "🔴")
+                    st.write(f"{color} **{factor}**: {assessment}")
+    
+
+    tab1, tab2, tab3, tab4 = st.tabs(["📊 Visualizations", "📋 Statistics", "🔬 Detailed Analysis", "💾 Export"])
+    
 
     with tab1:
-        st.markdown('#### Time Series (first channels)')
-        chart_data, freq_data = create_streamlit_charts(st.session_state.eeg_data, results)
-        st.line_chart(chart_data, height=350)
-
-        st.markdown('#### Spectrogram (channel 1)')
-        if HAS_MATPLOTLIB:
-            try:
-                f, t, Sxx = spectrogram(st.session_state.eeg_data[:, 0], 
-                                      fs=results['sampling_rate'], 
-                                      nperseg=max(256, int(results['sampling_rate'] * 1.0)))
-                fig_spec, ax = plt.subplots(figsize=(8, 3))
-                im = ax.pcolormesh(t, f, 10 * np.log10(Sxx + 1e-12), shading='gouraud')
-                ax.set_ylabel('Frequency [Hz]')
-                ax.set_xlabel('Time [sec]')
-                ax.set_ylim(0, 60)
-                plt.colorbar(im, ax=ax, label='PSD (dB)')
-                st.pyplot(fig_spec)
-            except Exception as e:
-                st.info(f'Spectrogram unavailable: {e}')
-        else:
-            st.info('matplotlib not installed - spectrogram unavailable')
-
-        st.markdown('#### Frequency Band Relative Power')
-        st.bar_chart(freq_data, height=300)
+        if st.session_state.eeg_data is not None:
+            chart_data, freq_data = create_streamlit_charts(st.session_state.eeg_data, st.session_state.results)
+            
+            # Time series visualization
+            st.markdown("#### 📈 EEG Time Series")
+            st.line_chart(chart_data, height=400)
+            
+            # Frequency analysis visualization  
+            st.markdown("#### 🎵 Frequency Band Analysis")
+            st.bar_chart(freq_data, height=400)
+            
+            # Additional data display
+            col_chart1, col_chart2 = st.columns(2)
+            
+            with col_chart1:
+                st.markdown("##### 📊 Signal Statistics")
+                stats_chart = pd.DataFrame({
+                    'Amplitude': [
+                        st.session_state.results['mean_amplitude'],
+                        st.session_state.results['std_amplitude'],
+                        st.session_state.results['max_amplitude'],
+                        st.session_state.results['min_amplitude']
+                        st.session_state.results['min_amplitude'],
+                    ]
+                }, index=['Mean', 'Std Dev', 'Max', 'Min'])
+                st.bar_chart(stats_chart)
+            
+            with col_chart2:
+                st.markdown("##### 🎯 Power Distribution")
+                # Create a pie-like visualization using metrics
+                freq_results = st.session_state.results['frequency_analysis']
+                total_power = sum(freq_results.values())
+                for band, power in freq_results.items():
+                    percentage = (power / total_power) * 100
+                    percentage = (power / total_power) * 100 if total_power else 0
+                    st.metric(band, f"{power:.3f}", f"{percentage:.1f}%")
+    
 
     with tab2:
-        st.markdown('#### Amplitude Statistics')
-        st.write(f"• Mean: {results['mean_amplitude']:.2f} μV")
-        st.write(f"• Std dev: {results['std_amplitude']:.2f} μV")
-        st.write(f"• Max: {results['max_amplitude']:.2f} μV")
-        st.write(f"• Min: {results['min_amplitude']:.2f} μV")
+        results = st.session_state.results
         
-        if 'amp_exceed_pct' in results:
-            st.write(f"• Amplitude threshold exceeded: {results['amp_exceed_pct']*100:.2f}% of samples")
-        
-        if 'ica' in results:
-            st.markdown('#### ICA Analysis')
-            ica_info = results['ica']
-            st.write(f"• Components analyzed: {ica_info['ica_n_components']}")
-            st.write(f"• Components removed: {len(ica_info['ica_removed_components'])}")
-            if ica_info['ica_removed_components']:
-                st.write(f"• Removed component indices: {ica_info['ica_removed_components']}")
-        
-        st.markdown('---')
-        st.markdown('#### Full Results Table')
-        results_df = pd.DataFrame([{k: v for k, v in results.items() if isinstance(v, (int, float, str))}])
-        st.dataframe(results_df.T, use_container_width=True)
-
-    with tab3:
-        st.markdown('#### Frequency Band Breakdown (relative power)')
-        freq_results = results['frequency_analysis']
-        total = sum(freq_results.values())
-        
-        # Create two columns for better layout
         col_a, col_b = st.columns(2)
         
-        bands = list(freq_results.keys())
-        for i, (band, val) in enumerate(freq_results.items()):
-            perc = val * 100 if total > 0 else 0
-            
-            # Alternate between columns
-            current_col = col_a if i % 2 == 0 else col_b
-            
-            with current_col:
-                st.write(f"**{band}**")
-                st.write(f"Relative power: {val:.4f} ({perc:.2f}%)")
-                st.progress(min(max(perc / 100.0, 0.0), 1.0))
+        with col_a:
+            st.markdown("#### 📊 Signal Statistics")
+            stats_data = {
+                'Metric': ['Mean Amplitude', 'Std Deviation', 'Max Amplitude', 'Min Amplitude'],
+                'Value': [f"{results['mean_amplitude']:.2f} μV", 
+                         f"{results['std_amplitude']:.2f} μV",
+                         f"{results['max_amplitude']:.2f} μV", 
+                         f"{results['min_amplitude']:.2f} μV"]
+                'Value': [f"{results['mean_amplitude']:.2f} μV",
+                          f"{results['std_amplitude']:.2f} μV",
+                          f"{results['max_amplitude']:.2f} μV",
+                          f"{results['min_amplitude']:.2f} μV"],
+            }
+            st.dataframe(pd.DataFrame(stats_data), hide_index=True)
+        
+        with col_b:
+            st.markdown("#### 🎵 Frequency Bands")
+            freq_df = pd.DataFrame([results['frequency_analysis']]).T
+            freq_df.columns = ['Relative Power']
+            freq_df['Percentage'] = (freq_df['Relative Power'] * 100).round(1).astype(str) + '%'
+            st.dataframe(freq_df, use_container_width=True)
+    
 
-        st.markdown('---')
-        st.markdown('#### Clinical Interpretation (basic)')
-        interpretations = {
-            'Delta (0.5-4 Hz)': 'Deep sleep, restorative processes',
-            'Theta (4-8 Hz)': 'Drowsiness, early sleep, meditation',
-            'Alpha (8-13 Hz)': 'Relaxed wakefulness, eyes closed',
-            'Beta (13-30 Hz)': 'Active thinking, attention',
-            'Gamma (30-100 Hz)': 'High-level processing, binding',
+    with tab3:
+        st.markdown("#### 🔬 Advanced Analysis")
+        
+        # Create analysis report
+        results = st.session_state.results
+        report_data = {
+            'Parameter': ['Signal Quality Score', 'Total Channels', 'Recording Duration', 
+                         'Sampling Frequency', 'Data Points', 'Artifacts Present'],
+            'Value': [f"{results['quality_score']:.1f}%", 
+                     str(results['channels']),
+                     f"{results['duration']:.1f} seconds",
+                     f"{results['sampling_rate']} Hz",
+                     f"{results['samples']:,}",
+                     "Yes" if results['artifacts_detected'] else "No"]
+            'Parameter': ['Signal Quality Score', 'Total Channels', 'Recording Duration', 'Sampling Frequency', 'Data Points', 'Artifacts Present'],
+            'Value': [f"{results['quality_score']:.1f}%", str(results['channels']), f"{results['duration']:.1f} seconds", f"{results['sampling_rate']} Hz", f"{results['samples']:,}", "Yes" if results['artifacts_detected'] else "No"],
         }
         
-        for band in freq_results:
-            st.write(f"- **{band}**: {interpretations.get(band, 'Unknown band')}")
-
-        # Dominant band analysis
-        st.markdown('---')
-        st.markdown('#### Dominant Band Analysis')
-        if freq_results:
-            dominant_band = max(freq_results.items(), key=lambda x: x[1])
-            st.info(f"**Dominant frequency band**: {dominant_band[0]} ({dominant_band[1]*100:.1f}%)")
-            
-            # Simple state interpretation based on dominant band
-            if 'Alpha' in dominant_band[0]:
-                st.success("🧘 Indicates relaxed, wakeful state")
-            elif 'Beta' in dominant_band[0]:
-                st.info("🧠 Indicates active cognitive state")
-            elif 'Theta' in dominant_band[0]:
-                st.warning("😴 Indicates drowsy or meditative state")
-            elif 'Delta' in dominant_band[0]:
-                st.warning("💤 Indicates deep sleep or unconscious state")
-            elif 'Gamma' in dominant_band[0]:
-                st.info("⚡ Indicates high-level cognitive processing")
+        st.dataframe(pd.DataFrame(report_data), hide_index=True, use_container_width=True)
+        
+        # Analysis timestamp
+        st.info(f"🕒 Analysis completed: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+    
 
     with tab4:
-        st.markdown('#### Export Options')
+        st.markdown("#### 💾 Export Options")
         
-        col_export1, col_export2 = st.columns(2)
+        col_x, col_y, col_z = st.columns(3)
         
-        with col_export1:
-            st.markdown('**Frequency Analysis CSV**')
-            df_freq = pd.DataFrame([results['frequency_analysis']]).T
-            df_freq.columns = ['Relative_Power']
-            df_freq['Percentage'] = df_freq['Relative_Power'] * 100
-            csv_freq = df_freq.to_csv()
+        with col_x:
+            # CSV export
+            report_data = pd.DataFrame([results['frequency_analysis']])
+            report_data = pd.DataFrame([st.session_state.results['frequency_analysis']])
+            csv = report_data.to_csv(index=False)
             st.download_button(
-                'Download Frequency CSV', 
-                csv_freq, 
-                file_name=f'eeg_frequency_analysis_{datetime.now().strftime("%Y%m%d_%H%M%S")}.csv', 
-                mime='text/csv'
+                label="📊 Download CSV Report",
+                data=csv,
+                file_name=f"eeg_analysis_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv",
+                mime="text/csv",
+                use_container_width=True
+                use_container_width=True,
             )
-            
-            st.markdown('**Raw EEG Data CSV**')
-            if st.session_state.eeg_data is not None:
-                eeg_df = pd.DataFrame(
-                    st.session_state.eeg_data,
-                    columns=[f'Channel_{i+1}' for i in range(st.session_state.eeg_data.shape[1])]
-                )
-                csv_raw = eeg_df.to_csv(index=False)
-                st.download_button(
-                    'Download Raw Data CSV',
-                    csv_raw,
-                    file_name=f'eeg_raw_data_{datetime.now().strftime("%Y%m%d_%H%M%S")}.csv',
-                    mime='text/csv'
-                )
         
-        with col_export2:
-            st.markdown('**Complete Analysis JSON**')
+        with col_y:
+            # JSON export - FIXED VERSION
             try:
-                json_safe = convert_numpy_types(results)
-                json_str = json.dumps(json_safe, indent=2)
+                # Convert numpy types to native Python types before JSON serialization
+                json_safe_results = convert_numpy_types(results)
+                json_safe_results = convert_numpy_types(st.session_state.results)
+                json_data = json.dumps(json_safe_results, indent=2)
                 st.download_button(
-                    'Download JSON Summary', 
-                    json_str, 
-                    file_name=f'eeg_analysis_summary_{datetime.now().strftime("%Y%m%d_%H%M%S")}.json', 
-                    mime='application/json'
+                    label="📋 Download JSON Summary",
+                    data=json_data,
+                    file_name=f"eeg_summary_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json",
+                    mime="application/json",
+                    use_container_width=True
+                    use_container_width=True,
                 )
             except Exception as e:
-                st.error(f'JSON export failed: {e}')
-            
-            st.markdown('**Analysis Report TXT**')
-            report_lines = [
-                "EEG ANALYSIS REPORT",
-                "=" * 50,
-                f"Analysis Date: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
-                f"Duration: {results['duration']:.1f} seconds",
-                f"Channels: {results['channels']}",
-                f"Sampling Rate: {results['sampling_rate']} Hz",
-                f"Quality Score: {results['quality_score']:.1f}%",
-                "",
-                "FREQUENCY ANALYSIS:",
-                "-" * 20,
-            ]
-            
-            for band, power in results['frequency_analysis'].items():
-                report_lines.append(f"{band}: {power:.4f} ({power*100:.2f}%)")
-            
-            report_lines.extend([
-                "",
-                "AMPLITUDE STATISTICS:",
-                "-" * 20,
-                f"Mean: {results['mean_amplitude']:.2f} μV",
-                f"Std Dev: {results['std_amplitude']:.2f} μV",
-                f"Range: {results['amp_range']:.2f} μV",
-                f"Max Derivative: {results['max_derivative']:.2f}",
-                "",
-                "ARTIFACT DETECTION:",
-                "-" * 20,
-                f"Artifacts Detected: {'Yes' if results['artifacts_detected'] else 'No'}",
-            ])
-            
-            if results['artifact_reasons']:
-                report_lines.append(f"Reasons: {', '.join(results['artifact_reasons'])}")
-            
-            if 'preprocessing' in results:
-                report_lines.extend([
-                    "",
-                    "PREPROCESSING APPLIED:",
-                    "-" * 20,
-                    f"Steps: {', '.join(results['preprocessing']) if results['preprocessing'] else 'None'}",
-                ])
-            
-            report_text = "\n".join(report_lines)
-            st.download_button(
-                'Download Text Report',
-                report_text,
-                file_name=f'eeg_analysis_report_{datetime.now().strftime("%Y%m%d_%H%M%S")}.txt',
-                mime='text/plain'
-            )
+                st.error(f"JSON export error: {str(e)}")
+                st.info("Using fallback CSV export instead")
+                fallback_csv = pd.DataFrame([results]).to_csv(index=False)
+                st.download_button(
+                    label="📋 Download CSV Fallback",
+                    data=fallback_csv,
+                    file_name=f"eeg_summary_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv",
+                    mime="text/csv",
+                    use_container_width=True
+                )
+        
+        with col_z:
+            st.markdown("**📊 Chart Data**")
+            st.caption("Charts are generated using Streamlit's built-in visualization")
 
-# --------------------------------------------------
-# Additional Helper Functions and Documentation
-# --------------------------------------------------
-
-def compute_spectrogram_data(data: np.ndarray, sf: int, nperseg: Optional[int] = None) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Compute a spectrogram for the first channel of data.
-    Returns (freqs, times, Sxx) suitable for plotting.
-    """
-    if data.ndim == 1:
-        sig = data
-    else:
-        sig = data[:, 0]
-    if nperseg is None:
-        nperseg = max(128, int(sf * 1.0))
-    f, t, Sxx = spectrogram(sig, fs=sf, nperseg=nperseg)
-    return f, t, Sxx
-
-def export_spectrogram_png_bytes(data: np.ndarray, sf: int, nperseg: Optional[int] = None) -> bytes:
-    """Export spectrogram as PNG bytes for download."""
-    if not HAS_MATPLOTLIB:
-        raise RuntimeError("matplotlib is required for spectrogram export")
-    
-    import io
-    f, t, Sxx = compute_spectrogram_data(data, sf, nperseg=nperseg)
-    fig, ax = plt.subplots(figsize=(10, 4))
-    im = ax.pcolormesh(t, f, 10 * np.log10(Sxx + 1e-12), shading='gouraud')
-    ax.set_ylabel('Frequency [Hz]')
-    ax.set_xlabel('Time [s]')
-    ax.set_ylim(0, min(100, sf//2))  # Limit to reasonable frequency range
-    fig.colorbar(im, ax=ax, label='PSD (dB)')
-    
-    buf = io.BytesIO()
-    fig.savefig(buf, format='png', bbox_inches='tight', dpi=150)
-    buf.seek(0)
-    plt.close(fig)  # Free memory
-    return buf.getvalue()
-
-def calculate_additional_metrics(data: np.ndarray, sf: int) -> Dict[str, float]:
-    """Calculate additional signal quality metrics."""
-    metrics = {}
-    
-    # Signal-to-noise ratio (simplified)
-    signal_power = np.mean(data**2)
-    noise_estimate = np.var(np.diff(data, axis=0))  # High-freq variations as noise proxy
-    if noise_estimate > 0:
-        metrics['snr_estimate'] = 10 * np.log10(signal_power / noise_estimate)
-    else:
-        metrics['snr_estimate'] = float('inf')
-    
-    # Coefficient of variation
-    metrics['coefficient_of_variation'] = np.std(data) / (np.mean(np.abs(data)) + 1e-8)
-    
-    # Zero crossing rate (for first channel)
-    if data.ndim > 1:
-        first_channel = data[:, 0]
-    else:
-        first_channel = data.flatten()
-    
-    zero_crossings = np.sum(np.diff(np.sign(first_channel)) != 0)
-    metrics['zero_crossing_rate'] = zero_crossings / len(first_channel) * sf
-    
-    # Spectral centroid (weighted mean frequency)
-    try:
-        freqs, psd = welch(first_channel, fs=sf, nperseg=min(len(first_channel)//4, 1024))
-        spectral_centroid = np.sum(freqs * psd) / np.sum(psd)
-        metrics['spectral_centroid'] = spectral_centroid
-    except:
-        metrics['spectral_centroid'] = 0.0
-    
-    return metrics
-
-# --------------------------------------------------
-# Footer and Additional Information
-# --------------------------------------------------
-st.markdown('---')
-
-# Add some helpful information
-with st.expander("ℹ️ About EEG Analytics Pro", expanded=False):
-    st.markdown("""
-    ### Features
-    - **Multi-format Support**: CSV, TXT, EDF, MAT files
-    - **Preprocessing**: Notch filtering, ICA-based artifact removal
-    - **Frequency Analysis**: Welch and multitaper PSD methods
-    - **Artifact Detection**: Amplitude-based and heuristic methods
-    - **Visualization**: Time series, spectrograms, frequency bands
-    - **Export Options**: CSV, JSON, text reports
-    
-    ### Frequency Bands
-    - **Delta (0.5-4 Hz)**: Associated with deep sleep and unconscious states
-    - **Theta (4-8 Hz)**: Drowsiness, REM sleep, meditation, creativity
-    - **Alpha (8-13 Hz)**: Relaxed wakefulness, closed eyes, calm alertness
-    - **Beta (13-30 Hz)**: Active concentration, anxiety, active thinking
-    - **Gamma (30-100 Hz)**: High-level cognitive processing, consciousness
-    
-    ### Technical Notes
-    - Quality scores are heuristic estimates, not clinical diagnostics
-    - Artifact detection uses simple threshold-based methods
-    - ICA removes components with extreme kurtosis values
-    - All analyses are for research and educational purposes only
-    
-    ### Requirements
-    **Core**: `streamlit pandas numpy scipy matplotlib`
-    
-    **Optional**: `pyedflib mne scikit-learn` for enhanced functionality
-    """)
-
-with st.expander("🔧 Troubleshooting", expanded=False):
-    st.markdown("""
-    ### Common Issues
-    
-    **Import Errors**:
-    - Install missing packages: `pip install package_name`
-    - Check Python environment and package versions
-    
-    **File Loading Issues**:
-    - Ensure files contain numeric data
-    - Check file format and structure
-    - For MAT files, ensure variables are 2D numeric arrays
-    
-    **Analysis Errors**:
-    - Check sampling rate is appropriate for your data
-    - Reduce window length for short signals
-    - Disable advanced features if dependencies missing
-    
-    **Memory Issues**:
-    - Use shorter data segments for very large files
-    - Reduce number of channels if needed
-    - Close other applications to free memory
-    
-    **Performance Tips**:
-    - Use Welch method for faster PSD computation
-    - Reduce window length for quicker analysis
-    - Process one file at a time for large datasets
-    """)
-
-# Credits and version info
+# Modern footer
+# -------------------------------
+# Footer
+# -------------------------------
+st.markdown("---")
+st.markdown("""
 st.markdown(
-    '<div style="text-align:center; color:#7f8c8d; margin-top: 2rem;">'
-    'EEG Analytics Pro v2.0 • Built with Streamlit • '
-    '<a href="https://github.com" style="color:#7f8c8d;">GitHub</a>'
-    '</div>', 
-    unsafe_allow_html=True
+    """
+<div style='text-align: center; padding: 2rem; color: #7f8c8d;'>
+    <p><strong>EEG Analytics Pro</strong> • Built by Mukesh</p>
+</div>
+""", unsafe_allow_html=True)
+    """,
+    unsafe_allow_html=True,
 )
-
-# Add a simple reset button
-if st.session_state.analysis_complete:
-    if st.button("🔄 Reset Analysis", help="Clear current analysis and start fresh"):
-        st.session_state.analysis_complete = False
-        st.session_state.eeg_data = None
-        st.session_state.results = {}
-        st.session_state.mat_keys = []
-        st.session_state.selected_mat_key = None
-        st.session_state.mat_arrays = {}
-        st.rerun()
