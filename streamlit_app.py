@@ -1,3 +1,18 @@
+"""
+EEG Analytics Pro
+
+Setup / Run Instructions:
+1. Install dependencies (only once per environment):
+   ```bash
+   pip install streamlit pandas numpy scipy scikit-learn mne pyedflib matplotlib
+   ```
+2. Launch the app:
+   ```bash
+   streamlit run streamlit_app.py
+   ```
+"""
+
+
 import streamlit as st
 import pandas as pd
 import numpy as np
