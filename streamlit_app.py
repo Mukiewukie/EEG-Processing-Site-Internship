@@ -4,6 +4,7 @@ import numpy as np
 import time
 from datetime import datetime
 import warnings
+import json
 
 # Suppress warnings
 warnings.filterwarnings('ignore')
@@ -150,6 +151,21 @@ if 'eeg_data' not in st.session_state:
 if 'results' not in st.session_state:
     st.session_state.results = {}
 
+def convert_numpy_types(obj):
+    """Convert NumPy types to native Python types for JSON serialization"""
+    if isinstance(obj, np.integer):
+        return int(obj)
+    elif isinstance(obj, np.floating):
+        return float(obj)
+    elif isinstance(obj, np.ndarray):
+        return obj.tolist()
+    elif isinstance(obj, dict):
+        return {key: convert_numpy_types(value) for key, value in obj.items()}
+    elif isinstance(obj, list):
+        return [convert_numpy_types(item) for item in obj]
+    else:
+        return obj
+
 def analyze_eeg_data(data):
     """Enhanced EEG analysis with fancy UI feedback"""
     # Create a fancy analysis display box
@@ -274,25 +290,25 @@ def analyze_eeg_data(data):
     # Clear the analysis display
     analysis_container.empty()
     
-    # Mock analysis results with more realistic values
+    # Mock analysis results with more realistic values - CONVERT TO PYTHON NATIVE TYPES
     results = {
-        'channels': data.shape[1] if len(data.shape) > 1 else 1,
-        'samples': len(data),
-        'duration': len(data) / 250,
-        'sampling_rate': 250,
-        'mean_amplitude': np.mean(data),
-        'std_amplitude': np.std(data),
-        'max_amplitude': np.max(data),
-        'min_amplitude': np.min(data),
+        'channels': int(data.shape[1] if len(data.shape) > 1 else 1),
+        'samples': int(len(data)),
+        'duration': float(len(data) / 250),
+        'sampling_rate': int(250),
+        'mean_amplitude': float(np.mean(data)),
+        'std_amplitude': float(np.std(data)),
+        'max_amplitude': float(np.max(data)),
+        'min_amplitude': float(np.min(data)),
         'frequency_analysis': {
-            'Delta (0.5-4 Hz)': np.random.uniform(0.15, 0.35),
-            'Theta (4-8 Hz)': np.random.uniform(0.10, 0.25),
-            'Alpha (8-13 Hz)': np.random.uniform(0.20, 0.40),
-            'Beta (13-30 Hz)': np.random.uniform(0.15, 0.30),
-            'Gamma (30-100 Hz)': np.random.uniform(0.05, 0.15)
+            'Delta (0.5-4 Hz)': float(np.random.uniform(0.15, 0.35)),
+            'Theta (4-8 Hz)': float(np.random.uniform(0.10, 0.25)),
+            'Alpha (8-13 Hz)': float(np.random.uniform(0.20, 0.40)),
+            'Beta (13-30 Hz)': float(np.random.uniform(0.15, 0.30)),
+            'Gamma (30-100 Hz)': float(np.random.uniform(0.05, 0.15))
         },
-        'quality_score': np.random.uniform(75, 95),
-        'artifacts_detected': np.random.choice([True, False], p=[0.3, 0.7])
+        'quality_score': float(np.random.uniform(75, 95)),
+        'artifacts_detected': bool(np.random.choice([True, False], p=[0.3, 0.7]))
     }
     
     return results
@@ -674,16 +690,29 @@ if st.session_state.analysis_complete:
             )
         
         with col_y:
-            # JSON export
-            import json
-            json_data = json.dumps(results, indent=2)
-            st.download_button(
-                label="📋 Download JSON Summary",
-                data=json_data,
-                file_name=f"eeg_summary_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json",
-                mime="application/json",
-                use_container_width=True
-            )
+            # JSON export - FIXED VERSION
+            try:
+                # Convert numpy types to native Python types before JSON serialization
+                json_safe_results = convert_numpy_types(results)
+                json_data = json.dumps(json_safe_results, indent=2)
+                st.download_button(
+                    label="📋 Download JSON Summary",
+                    data=json_data,
+                    file_name=f"eeg_summary_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json",
+                    mime="application/json",
+                    use_container_width=True
+                )
+            except Exception as e:
+                st.error(f"JSON export error: {str(e)}")
+                st.info("Using fallback CSV export instead")
+                fallback_csv = pd.DataFrame([results]).to_csv(index=False)
+                st.download_button(
+                    label="📋 Download CSV Fallback",
+                    data=fallback_csv,
+                    file_name=f"eeg_summary_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv",
+                    mime="text/csv",
+                    use_container_width=True
+                )
         
         with col_z:
             st.markdown("**📊 Chart Data**")
