@@ -1,1 +1,8 @@
 streamlit
+streamlit-extras
+tensorflow
+scikit-learn
+imbalanced-learn
+plotly
+pandas
+numpy
