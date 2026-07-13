@@ -6,4 +6,4 @@ imbalanced-learn==0.11.0
 matplotlib
 seaborn
 plotly
-tensorflow
+tensorflow-macos

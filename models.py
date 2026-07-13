@@ -20,7 +20,7 @@ from typing import Tuple, Dict, Any, Optional, List
 from matplotlib import mlab
 
 
-def build_1d_cnn(input_shape: Tuple[int, int], n_classes: int) -> tf.keras.Model:
+def build_1d_cnn(input_shape: Tuple[int, int], n_classes: int, learning_rate: float = 1e-3) -> tf.keras.Model:
     """Build a Conv1D-based model for raw multi-channel time-series input."""
     model = Sequential([
         Input(shape=input_shape),
@@ -43,11 +43,11 @@ def build_1d_cnn(input_shape: Tuple[int, int], n_classes: int) -> tf.keras.Model
         Dropout(0.4),
         Dense(n_classes, activation='softmax')
     ])
-    model.compile(optimizer=Adam(learning_rate=1e-3), loss='categorical_crossentropy', metrics=['accuracy'])
+    model.compile(optimizer=Adam(learning_rate=learning_rate), loss='categorical_crossentropy', metrics=['accuracy'])
     return model
 
 
-def build_simple_2d_cnn(input_shape: Tuple[int, int, int], n_classes: int) -> tf.keras.Model:
+def build_simple_2d_cnn(input_shape: Tuple[int, int, int], n_classes: int, learning_rate: float = 1e-3) -> tf.keras.Model:
     """Build a simple 2D CNN for spectrogram images."""
     model = Sequential([
         Input(shape=input_shape),
@@ -67,7 +67,7 @@ def build_simple_2d_cnn(input_shape: Tuple[int, int, int], n_classes: int) -> tf
         Dropout(0.5),
         Dense(n_classes, activation='softmax')
     ])
-    model.compile(optimizer=Adam(1e-3), loss='categorical_crossentropy', metrics=['accuracy'])
+    model.compile(optimizer=Adam(learning_rate), loss='categorical_crossentropy', metrics=['accuracy'])
     return model
 
 
@@ -111,6 +111,56 @@ def compute_spectrogram(sig: np.ndarray, fs: int = 250, nperseg: int = 256, nove
         chsig = sig.flatten()
         Sxx, freqs, t = mlab.specgram(chsig, NFFT=nperseg, Fs=fs, noverlap=noverlap)
         return freqs, t, Sxx
+
+
+def spectrogram_image(sig_1d: np.ndarray, size: int = 64, fs: int = 250) -> np.ndarray:
+    """Turn a single 1D time-series into a fixed-size (size, size) log-magnitude
+    spectrogram image, robust to very short signals (small nperseg/noverlap)."""
+    from scipy.ndimage import zoom
+
+    T = len(sig_1d)
+    nperseg = min(size, max(4, T))
+    if nperseg > T:
+        nperseg = T
+    noverlap = max(0, nperseg // 2)
+    if noverlap >= nperseg:
+        noverlap = nperseg - 1
+
+    try:
+        freqs, t, Sxx = compute_spectrogram(sig_1d.reshape(-1, 1), fs=fs, nperseg=nperseg, noverlap=noverlap)
+        Sxx = np.log1p(np.abs(Sxx))
+        if Sxx.ndim == 1:
+            Sxx = Sxx[:, None]
+    except Exception:
+        # Fallback: use the raw magnitude FFT reshaped into a 2D strip
+        mag = np.log1p(np.abs(np.fft.rfft(sig_1d)))
+        Sxx = np.tile(mag[:, None], (1, 2))
+
+    zh = size / max(Sxx.shape[0], 1)
+    zw = size / max(Sxx.shape[1], 1)
+    img = zoom(Sxx, (zh, zw), order=1)
+    img = img[:size, :size]
+    if img.shape != (size, size):
+        padded = np.zeros((size, size))
+        padded[:img.shape[0], :img.shape[1]] = img
+        img = padded
+
+    mn, mx = img.min(), img.max()
+    img = (img - mn) / (mx - mn + 1e-8)
+    return img.astype(np.float32)
+
+
+def make_spectrogram_batch(X_scaled: np.ndarray, timesteps: int, channels: int, size: int = 64, fs: int = 250) -> np.ndarray:
+    """Convert a batch of flattened, scaled feature vectors into spectrogram
+    images suitable for the 2D-CNN. Multi-channel samples are averaged across
+    channels first to produce one representative time-series per sample."""
+    n = X_scaled.shape[0]
+    X3 = X_scaled.reshape((n, timesteps, channels))
+    imgs = np.zeros((n, size, size, 1), dtype=np.float32)
+    for i in range(n):
+        sig = X3[i].mean(axis=1) if channels > 1 else X3[i, :, 0]
+        imgs[i, :, :, 0] = spectrogram_image(sig, size=size, fs=fs)
+    return imgs
 
 
 def add_gaussian_noise(X: np.ndarray, noise_level: float = 0.01) -> np.ndarray:
